@@ -11,7 +11,6 @@ from flask import Flask, Response, abort, request
 BASE = os.environ["METABASE_URL"].rstrip("/")
 KEY = os.environ["METABASE_API_KEY"]
 SECRET = os.environ["MCP_SECRET"]
-COLLECTION_ID = int(os.environ.get("METABASE_COLLECTION_ID", "15"))
 MAX_ROWS = 500
 
 app = Flask(__name__)
@@ -43,52 +42,20 @@ def fmt_result(res):
     return out
 
 
-def in_collection(cid):
-    if cid is None:
-        return False
-    if int(cid) == COLLECTION_ID:
-        return True
-    c = api("GET", f"/api/collection/{int(cid)}")
-    return isinstance(c, dict) and f"/{COLLECTION_ID}/" in (c.get("location") or "")
+CARD_ID = 142  # "Available Liquid" -- the only thing this server exposes
 
 
-def t_list_items(a):
-    r = api("GET", f"/api/collection/{COLLECTION_ID}/items")
-    items = r.get("data", r) if isinstance(r, dict) else r
-    if not isinstance(items, list):
-        return r
-    return [{"id": i["id"], "model": i["model"], "name": i["name"]} for i in items]
-
-
-def t_run_card(a):
-    cid = int(a["card_id"])
-    c = api("GET", f"/api/card/{cid}")
-    if not isinstance(c, dict) or not in_collection(c.get("collection_id")):
-        raise PermissionError("Card is outside the allowed collection")
-    return fmt_result(api("POST", f"/api/card/{cid}/query", {}))
-
-
-def t_get_dashboard(a):
-    d = api("GET", f"/api/dashboard/{int(a['dashboard_id'])}")
-    if not isinstance(d, dict) or not in_collection(d.get("collection_id")):
-        raise PermissionError("Dashboard is outside the allowed collection")
-    return {"id": d["id"], "name": d["name"],
-            "cards": [{"card_id": dc.get("card_id"), "name": (dc.get("card") or {}).get("name")}
-                      for dc in d.get("dashcards", []) if dc.get("card_id")]}
-
-
-def obj(props, req):
-    return {"type": "object", "properties": props, "required": req}
+def t_available_capital(a):
+    res = fmt_result(api("POST", f"/api/card/{CARD_ID}/query", {}))
+    if isinstance(res, dict) and res.get("rows") and not res.get("error"):
+        return {"available_capital": res["rows"][0][0]}
+    return {"error": "Could not fetch available capital"}
 
 
 TOOLS = {
-    "list_items": ("List saved questions and dashboards in the Lendmate 2.0 collection.",
-                   obj({}, []), t_list_items),
-    "run_card": ("Run a saved question from Lendmate 2.0 by id.",
-                 obj({"card_id": {"type": "integer"}}, ["card_id"]), t_run_card),
-    "get_dashboard": ("Show which questions a Lendmate 2.0 dashboard contains.",
-                      obj({"dashboard_id": {"type": "integer"}}, ["dashboard_id"]),
-                      t_get_dashboard),
+    "get_available_capital": (
+        "Get Lendmate's current available capital (available liquid amount).",
+        {"type": "object", "properties": {}, "required": []}, t_available_capital),
 }
 
 
